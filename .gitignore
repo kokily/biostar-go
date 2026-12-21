@@ -1,0 +1,18 @@
+# 빌드 결과물 (실행 파일)
+*.exe
+
+# 설치/배포 산출물
+/output/
+
+# 백업 폴더 — 절대 커밋 금지
+/backup/
+
+# 생성된 근태 보고서 (개인정보 — 커밋 금지)
+*.csv
+
+# OS·에디터 부스러기
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/
