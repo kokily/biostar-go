@@ -1,6 +1,9 @@
 package attendance
 
-import "strconv"
+import (
+	"fmt"
+	"strconv"
+)
 
 // 일용직은 ID 700번부터 시작
 const dailyIDStart = 700
@@ -35,4 +38,67 @@ func employeesOnly(users []User) []User {
 	}
 
 	return out
+}
+
+// 출근부 한 줄 (부서 + 이름 + 출근 + 퇴근)
+type DailyRow struct {
+	Dept string
+	Name string
+	In   string
+	Out  string
+}
+
+// 하루 기록에서 첫 출근·마지막 퇴근 시각
+func firstInLastOut(punches []Punch) (in, out int64) {
+	for _, p := range punches {
+		if p.Event == tnaIn {
+			if in == 0 || p.Time < in {
+				in = p.Time
+			}
+		} else if p.Event == tnaOut {
+			if p.Time > out {
+				out = p.Time
+			}
+		}
+	}
+	return
+}
+
+// 선택한 하루의 일용직(700+)을 부서순으로 반환 (그날 출근 기록이 있는 사람만)
+func LoadDaily(loginID, password string, day int64) ([]DailyRow, error) {
+	db, err := Connect(loginID, password)
+	if err != nil {
+		return nil, fmt.Errorf("DB 접속 실패: %w", err)
+	}
+	defer db.Close()
+
+	users, err := loadUsers(db)
+	if err != nil {
+		return nil, fmt.Errorf("사용자 조회 실패: %w", err)
+	}
+
+	from := day * secondsPerDay
+	to := (day + 1) * secondsPerDay
+	punches, err := loadPunches(db, from, to)
+	if err != nil {
+		return nil, fmt.Errorf("지문 기록 조회 실패: %w", err)
+	}
+
+	var rows []DailyRow
+	for _, u := range users {
+		if !isDaily(u.ID) {
+			continue
+		}
+		in, out := firstInLastOut(punches[u.ID])
+		if in == 0 && out == 0 {
+			continue // 그날 기록 없는 사람은 제외
+		}
+		rows = append(rows, DailyRow{
+			Dept: u.Department,
+			Name: u.Name,
+			In:   TimeText(in),
+			Out:  TimeText(out),
+		})
+	}
+	return rows, nil
 }

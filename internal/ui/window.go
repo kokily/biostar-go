@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"biostar-report/internal/attendance"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -11,6 +11,9 @@ import (
 	d "github.com/lxn/walk/declarative"
 	"github.com/lxn/win"
 	"golang.org/x/sys/windows"
+
+	"biostar-report/internal/attendance"
+	"biostar-report/internal/dailyform"
 )
 
 type appWindow struct {
@@ -204,6 +207,11 @@ func Run() error {
 				OnClicked: w.onExport,
 			},
 			d.PushButton{
+				Text:      "일용직 근태 추출",
+				MinSize:   d.Size{Height: 38},
+				OnClicked: w.onExportDaily,
+			},
+			d.PushButton{
 				Text:      "실시간 감시",
 				MinSize:   d.Size{Height: 38},
 				OnClicked: w.openMonitor,
@@ -304,5 +312,74 @@ func (w *appWindow) showSettings() {
 	}.Run(w.main)
 	if err != nil {
 		walk.MsgBox(w.main, "오류", err.Error(), walk.MsgBoxIconError)
+	}
+}
+
+// 부서명에 포함된 키워드로 양식 페이지를 찾음
+func pageOf(dept string) string {
+	for _, p := range []string{"조리", "연회", "주차", "프론트", "폐백"} {
+		if strings.Contains(dept, p) {
+			return p
+		}
+	}
+	return ""
+}
+
+func (w *appWindow) askDailySavePath(day time.Time) (string, bool) {
+	dialog := walk.FileDialog{
+		Title:    "일용직 출근부 저장",
+		Filter:   "한글 파일 (*.hwpx)|*.hwpx",
+		FilePath: fmt.Sprintf("일용직출근부_%04d%02d%02d.hwpx", day.Year(), int(day.Month()), day.Day()),
+	}
+	if folder, err := windows.KnownFolderPath(windows.FOLDERID_Downloads, 0); err == nil {
+		dialog.InitialDirPath = folder
+	}
+	accepted, err := dialog.ShowSave(w.main)
+	if err != nil || !accepted {
+		return "", false
+	}
+	path := dialog.FilePath
+	if !strings.EqualFold(filepath.Ext(path), ".hwpx") {
+		path += ".hwpx"
+	}
+	return path, true
+}
+
+func (w *appWindow) onExportDaily() {
+	day := w.startEdit.Date() // 하루치: 시작일 기준
+	rows, err := attendance.LoadDaily(w.idEdit.Text(), w.passEdit.Text(), attendance.PickedDay(day))
+	if err != nil {
+		walk.MsgBox(w.main, "오류", err.Error(), walk.MsgBoxIconError)
+		return
+	}
+
+	byPage := map[string][]dailyform.Worker{}
+	mapped := 0
+	for _, r := range rows {
+		p := pageOf(r.Dept)
+		if p == "" {
+			continue
+		}
+		byPage[p] = append(byPage[p], dailyform.Worker{Name: r.Name, In: r.In, Out: r.Out})
+		mapped++
+	}
+	if mapped == 0 {
+		walk.MsgBox(w.main, "확인", "해당 날짜에 일용직 출근 기록이 없습니다.", walk.MsgBoxIconWarning)
+		return
+	}
+
+	path, ok := w.askDailySavePath(day)
+	if !ok {
+		return
+	}
+	if err := dailyform.Fill(day, byPage, path); err != nil {
+		walk.MsgBox(w.main, "오류", err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	w.saveLoginID()
+
+	msg := fmt.Sprintf("일용직 출근부를 저장했습니다. (%d명)\n\n한글로 열까요?", mapped)
+	if walk.MsgBox(w.main, "완료", msg, walk.MsgBoxYesNo|walk.MsgBoxIconInformation) == walk.DlgCmdYes {
+		exec.Command("cmd", "/c", "start", "", path).Start()
 	}
 }
