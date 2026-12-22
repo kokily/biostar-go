@@ -26,6 +26,29 @@ type Worker struct {
 	Agreed  bool
 }
 
+// FormatPhone: 숫자만 입력해도 하이픈을 자동으로 넣어준다.
+// 11자리(010-1234-5678) / 10자리(011-123-4567 또는 02-123-4567)만 변환,
+// 그 외(숫자 아님·자릿수 다름)는 원본을 그대로 돌려준다.
+func FormatPhone(s string) string {
+	var d []rune
+	for _, r := range s {
+		if r >= '0' && r <= '9' {
+			d = append(d, r)
+		}
+	}
+	n := string(d)
+	switch len(n) {
+	case 11:
+		return n[:3] + "-" + n[3:7] + "-" + n[7:]
+	case 10:
+		if n[:2] == "02" { // 서울 지역번호
+			return n[:2] + "-" + n[2:6] + "-" + n[6:]
+		}
+		return n[:3] + "-" + n[3:6] + "-" + n[6:]
+	}
+	return s
+}
+
 func dial(login, password, database string) (*sql.DB, error) {
 	q := url.Values{}
 	q.Set("database", database)
@@ -107,6 +130,12 @@ WHEN NOT MATCHED THEN
 // 동의서 받음 여부 갱신 (명단에 이미 있는 사번 대상)
 func SetAgreed(db *sql.DB, userID int, agreed bool) error {
 	_, err := db.Exec(`UPDATE dbo.TB_DAILY_WORKER SET agreed=@p2 WHERE user_id=@p1`, userID, agreed)
+	return err
+}
+
+// 명단에서 영구 삭제 (되돌릴 수 없음)
+func Delete(db *sql.DB, userID int) error {
+	_, err := db.Exec(`DELETE FROM dbo.TB_DAILY_WORKER WHERE user_id=@p1`, userID)
 	return err
 }
 

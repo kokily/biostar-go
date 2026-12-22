@@ -88,6 +88,59 @@ func ReadRoster(path string) ([]roster.Worker, []string, error) {
 }
 
 // ─────────────────────────────────────────────
+//
+//	1-b. 명단 업로드용 빈 양식(xlsx) 생성
+//	     헤더 글자는 ReadRoster가 인식하는 키워드와 일치해야 함.
+//	     예시 행의 사번은 "예시"(숫자 아님)라 업로드해도 자동으로 건너뜀.
+//
+// ─────────────────────────────────────────────
+func WriteRosterTemplate(path string) error {
+	f := excelize.NewFile()
+	defer f.Close()
+	sh := f.GetSheetName(0)
+	f.SetSheetName(sh, "명단")
+	sh = "명단"
+
+	headers := []string{"사번", "성명", "부서", "업무내용", "주소", "생년월일", "전화번호"}
+	cols := []string{"A", "B", "C", "D", "E", "F", "G"}
+	for i, h := range headers {
+		f.SetCellValue(sh, cols[i]+"1", h)
+	}
+
+	// 안내용 예시 행 (사번="예시" → 업로드 시 자동 제외)
+	example := []string{"예시", "홍길동", "주차", "주차안내", "서울시 중구 세종대로 110", "900101", "010-1234-5678"}
+	for i, v := range example {
+		f.SetCellValue(sh, cols[i]+"2", v)
+	}
+
+	// 열 너비
+	widths := map[string]float64{"A": 10, "B": 12, "C": 10, "D": 16, "E": 40, "F": 12, "G": 16}
+	for c, w := range widths {
+		f.SetColWidth(sh, c, c, w)
+	}
+
+	// 헤더 굵게 + 연회색 배경
+	if style, err := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Bold: true},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"E8E8E8"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Horizontal: "center", Vertical: "center"},
+	}); err == nil {
+		f.SetCellStyle(sh, "A1", "G1", style)
+	}
+
+	// 머리글 고정
+	f.SetPanes(sh, &excelize.Panes{
+		Freeze:      true,
+		YSplit:      1,
+		TopLeftCell: "A2",
+		ActivePane:  "bottomLeft",
+		Selection:   []excelize.Selection{{SQRef: "A2", ActiveCell: "A2", Pane: "bottomLeft"}},
+	})
+
+	return f.SaveAs(path)
+}
+
+// ─────────────────────────────────────────────
 // 2) BioStar 가져오기 CSV 생성 (cp949, 20열)
 // ─────────────────────────────────────────────
 var biostarHeader = []string{
@@ -104,6 +157,7 @@ func ExportBioStarImport(path string, workers []roster.Worker) error {
 	defer f.Close()
 
 	w := csv.NewWriter(transform.NewWriter(f, korean.EUCKR.NewEncoder())) // CP949
+	w.UseCRLF = true                                                      // Windows(BioStar) 호환: 줄바꿈 CRLF
 	if err := w.Write(biostarHeader); err != nil {
 		return err
 	}
@@ -137,7 +191,8 @@ func ExportBioStarImport(path string, workers []roster.Worker) error {
 }
 
 // 명단 부서(짧은 형태) → BioStar 부서명
-//   "주차" → "주차 일용직", 이미 "일용직"이 붙어 있으면 그대로.
+//
+//	"주차" → "주차 일용직", 이미 "일용직"이 붙어 있으면 그대로.
 func deptToBioStar(d string) string {
 	d = strings.TrimSpace(d)
 	if d == "" {

@@ -58,7 +58,7 @@ func centerOnScreen(form walk.Form) {
 func (w *appWindow) askSavePath(startDay, endDay int64) (string, bool) {
 	dialog := walk.FileDialog{
 		Title:    "보고서 저장",
-		Filter:   "CSV 파일 (*.csv)|*.csv",
+		Filter:   "CSV 문서 (*.csv)|*.csv",
 		FilePath: fmt.Sprintf("근태보고서_%s_%s.csv", attendance.DateText(startDay), attendance.DateText(endDay)),
 	}
 	if folder, err := windows.KnownFolderPath(windows.FOLDERID_Downloads, 0); err == nil {
@@ -363,7 +363,7 @@ func pageOf(dept string) string {
 func (w *appWindow) askDailySavePath(day time.Time) (string, bool) {
 	dialog := walk.FileDialog{
 		Title:    "일용직 출근부 저장",
-		Filter:   "한글 파일 (*.hwpx)|*.hwpx",
+		Filter:   "한글 문서 (*.hwpx)|*.hwpx",
 		FilePath: fmt.Sprintf("일용직출근부_%04d%02d%02d.hwpx", day.Year(), int(day.Month()), day.Day()),
 	}
 	if folder, err := windows.KnownFolderPath(windows.FOLDERID_Downloads, 0); err == nil {
@@ -456,7 +456,7 @@ func (w *appWindow) connectRoster() (*sql.DB, error) {
 func (w *appWindow) askContractSavePath(day time.Time) (string, bool) {
 	dialog := walk.FileDialog{
 		Title:    "일용직 계약서 저장",
-		Filter:   "엑셀 파일 (*.xlsx)|*.xlsx",
+		Filter:   "엑셀 문서 (*.xlsx)|*.xlsx",
 		FilePath: fmt.Sprintf("일용직계약서_%04d%02d%02d.xlsx", day.Year(), int(day.Month()), day.Day()),
 	}
 	if folder, err := windows.KnownFolderPath(windows.FOLDERID_Downloads, 0); err == nil {

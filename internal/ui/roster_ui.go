@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"os/exec"
 	"strconv"
 	"strings"
 
@@ -110,12 +111,14 @@ func (w *appWindow) showRoster() {
 				return
 			}
 		}
+		phone := roster.FormatPhone(phoneEdit.Text())
+		phoneEdit.SetText(phone) // 하이픈 자동 적용 결과를 화면에도 반영
 		wk := roster.Worker{
 			UserID:  id,
 			Name:    nameEdit.Text(),
 			Birth:   birthEdit.Text(),
 			Address: addrEdit.Text(),
-			Phone:   phoneEdit.Text(),
+			Phone:   phone,
 			Dept:    deptCombo.Text(),
 			Job:     jobEdit.Text(),
 		}
@@ -130,11 +133,102 @@ func (w *appWindow) showRoster() {
 		reload()
 	}
 
+	// 선택한 사람(표에서 다중 선택 가능) 삭제 — 영구, 되돌릴 수 없음
+	remove := func() {
+		// 표에서 선택된 행 전체를 대상으로
+		var targets []roster.Worker
+		for _, i := range table.SelectedIndexes() {
+			if i >= 0 && i < len(model.items) {
+				targets = append(targets, model.items[i])
+			}
+		}
+		// 선택이 없으면 입력칸의 사번 1명으로 대체
+		if len(targets) == 0 {
+			id, err := strconv.Atoi(idEdit.Text())
+			if err != nil {
+				walk.MsgBox(dlg, "확인", "삭제할 사람을 표에서 선택하세요.", walk.MsgBoxIconWarning)
+				return
+			}
+			for _, it := range model.items {
+				if it.UserID == id {
+					targets = append(targets, it)
+					break
+				}
+			}
+			if len(targets) == 0 {
+				walk.MsgBox(dlg, "확인", "명단에 없는 사번입니다.", walk.MsgBoxIconWarning)
+				return
+			}
+		}
+
+		var msg string
+		if len(targets) == 1 {
+			msg = fmt.Sprintf("%d %s 님을 명단에서 영구 삭제합니다.\n되돌릴 수 없습니다. 삭제하시겠습니까?",
+				targets[0].UserID, targets[0].Name)
+		} else {
+			msg = fmt.Sprintf("선택한 %d명을 명단에서 영구 삭제합니다.\n되돌릴 수 없습니다. 삭제하시겠습니까?",
+				len(targets))
+		}
+		if walk.MsgBox(dlg, "⚠ 삭제 확인", msg,
+			walk.MsgBoxYesNo|walk.MsgBoxIconWarning|walk.MsgBoxDefButton2) != walk.DlgCmdYes {
+			return
+		}
+
+		deleted := 0
+		for _, t := range targets {
+			if err := roster.Delete(db, t.UserID); err != nil {
+				walk.MsgBox(dlg, "오류",
+					fmt.Sprintf("%d %s 삭제 실패:\n%s", t.UserID, t.Name, err.Error()),
+					walk.MsgBoxIconError)
+				break
+			}
+			deleted++
+		}
+		clear()
+		reload()
+		if len(targets) > 1 {
+			walk.MsgBox(dlg, "삭제 완료", fmt.Sprintf("%d명 삭제 완료.", deleted), walk.MsgBoxIconInformation)
+		}
+	}
+
+	// 업로드용 빈 양식(xlsx) 다운로드
+	downloadTemplate := func() {
+		fd := walk.FileDialog{
+			Title: "업로드 양식 저장",
+			// walk 버그: Filter 설명에 "일"(U+C77C, 하위바이트 0x7C=|)이 있으면
+			// 구분자로 오인되어 깨짐 → "파일" 대신 "문서" 사용.
+			Filter:   "엑셀 문서 (*.xlsx)|*.xlsx",
+			FilePath: "일용직_명단_양식.xlsx",
+		}
+		ok, err := fd.ShowSave(dlg)
+		if err != nil {
+			walk.MsgBox(dlg, "오류", err.Error(), walk.MsgBoxIconError)
+			return
+		}
+		if !ok {
+			return
+		}
+		path := fd.FilePath
+		if !strings.HasSuffix(strings.ToLower(path), ".xlsx") {
+			path += ".xlsx"
+		}
+		if err := sheet.WriteRosterTemplate(path); err != nil {
+			walk.MsgBox(dlg, "오류", "양식 생성 실패:\n"+err.Error(), walk.MsgBoxIconError)
+			return
+		}
+		walk.MsgBox(dlg, "완료",
+			"업로드 양식을 저장했습니다.\n\n"+path+
+				"\n\n헤더(사번·성명·부서·업무내용·주소·생년월일·전화번호)는 그대로 두고,\n"+
+				"2행부터 입력하세요. 사번은 701부터 숫자로 넣으세요.\n(예시 행은 업로드 시 자동으로 건너뜁니다.)",
+			walk.MsgBoxIconInformation)
+		exec.Command("cmd", "/c", "start", "", path).Start()
+	}
+
 	// 명단 엑셀 업로드 → roster DB 일괄 저장
 	upload := func() {
 		fd := walk.FileDialog{
 			Title:  "명단 엑셀 선택",
-			Filter: "엑셀 파일 (*.xlsx)|*.xlsx|모든 파일 (*.*)|*.*",
+			Filter: "엑셀 문서 (*.xlsx)|*.xlsx|모든 형식 (*.*)|*.*",
 		}
 		ok, err := fd.ShowOpen(dlg)
 		if err != nil {
@@ -157,10 +251,17 @@ func (w *appWindow) showRoster() {
 					walk.MsgBoxIconError)
 				break
 			}
+			// 엑셀 업로드로 추가하는 사람은 전원 '기존'(동의서 제외)으로
+			if err := roster.SetAgreed(db, wk.UserID, true); err != nil {
+				walk.MsgBox(dlg, "오류",
+					fmt.Sprintf("%d %s 구분 설정 실패:\n%s", wk.UserID, wk.Name, err.Error()),
+					walk.MsgBoxIconError)
+				break
+			}
 			saved++
 		}
 		reload()
-		msg := fmt.Sprintf("%d명 저장 완료.", saved)
+		msg := fmt.Sprintf("%d명 저장 완료. (전원 '기존'으로 등록)", saved)
 		if len(skipped) > 0 {
 			msg += fmt.Sprintf("\n\n사번이 없어 건너뛴 %d명:\n%s\n\n(사번을 채워 다시 업로드하세요.)",
 				len(skipped), strings.Join(skipped, ", "))
@@ -176,7 +277,7 @@ func (w *appWindow) showRoster() {
 		}
 		fd := walk.FileDialog{
 			Title:    "BioStar 가져오기 CSV 저장",
-			Filter:   "CSV 파일 (*.csv)|*.csv",
+			Filter:   "CSV 문서 (*.csv)|*.csv",
 			FilePath: "biostar_가져오기.csv",
 		}
 		ok, err := fd.ShowSave(dlg)
@@ -243,7 +344,8 @@ func (w *appWindow) showRoster() {
 					d.Label{Text: "사번(700+)"}, d.LineEdit{AssignTo: &idEdit},
 					d.Label{Text: "성명"}, d.LineEdit{AssignTo: &nameEdit},
 					d.Label{Text: "생년월일"}, d.LineEdit{AssignTo: &birthEdit},
-					d.Label{Text: "연락처"}, d.LineEdit{AssignTo: &phoneEdit},
+					d.Label{Text: "연락처"}, d.LineEdit{AssignTo: &phoneEdit,
+						OnEditingFinished: func() { phoneEdit.SetText(roster.FormatPhone(phoneEdit.Text())) }},
 					d.Label{Text: "부서"}, d.ComboBox{AssignTo: &deptCombo, Editable: true,
 						Model: []string{"조리", "연회", "주차", "프론트", "폐백"}},
 					d.Label{Text: "업무내용"}, d.LineEdit{AssignTo: &jobEdit},
@@ -254,6 +356,12 @@ func (w *appWindow) showRoster() {
 			d.Composite{
 				Layout: d.HBox{},
 				Children: []d.Widget{
+					d.PushButton{
+						Text:       "⚠ 삭제",
+						Background: d.SolidColorBrush{Color: walk.RGB(200, 32, 32)},
+						OnClicked:  remove,
+					},
+					d.PushButton{Text: "양식 다운로드", OnClicked: downloadTemplate},
 					d.PushButton{Text: "엑셀 업로드", OnClicked: upload},
 					d.PushButton{Text: "BioStar 가져오기 CSV 생성", OnClicked: exportCSV},
 					d.HSpacer{},

@@ -1,7 +1,7 @@
 [Setup]
 AppId={{B6E5D3A2-91C4-4E7F-A3D8-5F2C7E8146B9}
 AppName=BioStar 근태 보고서
-AppVersion=1.6
+AppVersion=2.1
 DefaultDirName={autopf}\BioStarReportGo
 DefaultGroupName=BioStar 근태 보고서
 OutputDir=output
