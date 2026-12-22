@@ -40,12 +40,13 @@ func employeesOnly(users []User) []User {
 	return out
 }
 
-// 출근부 한 줄 (부서 + 이름 + 출근 + 퇴근)
+// 출근부 한 줄 (사번 + 부서 + 이름 + 출근 + 퇴근)
 type DailyRow struct {
-	Dept string
-	Name string
-	In   string
-	Out  string
+	UserID string
+	Dept   string
+	Name   string
+	In     string
+	Out    string
 }
 
 // 하루 기록에서 첫 출근·마지막 퇴근 시각
@@ -94,11 +95,34 @@ func LoadDaily(loginID, password string, day int64) ([]DailyRow, error) {
 			continue // 그날 기록 없는 사람은 제외
 		}
 		rows = append(rows, DailyRow{
-			Dept: u.Department,
-			Name: u.Name,
-			In:   TimeText(in),
-			Out:  TimeText(out),
+			UserID: u.ID,
+			Dept:   u.Department,
+			Name:   u.Name,
+			In:     TimeText(in),
+			Out:    TimeText(out),
 		})
 	}
 	return rows, nil
+}
+
+// BioStar에 등록된 700+ 사용자 전체 (사번·이름·부서)
+func DailyUsers(loginID, password string) ([]User, error) {
+	db, err := Connect(loginID, password)
+	if err != nil {
+		return nil, fmt.Errorf("DB 접속 실패: %w", err)
+	}
+	defer db.Close()
+
+	users, err := loadUsers(db)
+	if err != nil {
+		return nil, fmt.Errorf("사용자 조회 실패: %w", err)
+	}
+
+	var out []User
+	for _, u := range users {
+		if isDaily(u.ID) {
+			out = append(out, u)
+		}
+	}
+	return out, nil
 }

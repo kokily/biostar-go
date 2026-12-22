@@ -18,9 +18,11 @@ var templateBytes []byte
 
 // 한 사람의 하루 기록
 type Worker struct {
-	Name string
-	In   string // "09:02" 또는 ""
-	Out  string
+	Name   string
+	Birth  string // 생년월일 (예: 1983-02-19), 없으면 ""
+	In     string // "09:02" 또는 ""
+	Out    string
+	Status string // "신규" / "기존", 없으면 ""
 }
 
 // 양식 내 표 순서 = 페이지 순서
@@ -68,10 +70,14 @@ func fillTable(tbl string, workers []Worker) string {
 		switch m[1] {
 		case "1":
 			return fillCell(tc, w.Name)
+		case "2":
+			return fillCell(tc, w.Birth)
 		case "3":
 			return fillCell(tc, w.In)
 		case "4":
 			return fillCell(tc, w.Out)
+		case "5":
+			return fillCell(tc, w.Status)
 		}
 		return tc
 	})
@@ -107,7 +113,7 @@ func Fill(day time.Time, byPage map[string][]Worker, outPath string) error {
 	// 날짜 (모든 페이지 동일)
 	dateText := fmt.Sprintf("'%02d. %d. %d.", day.Year()%100, int(day.Month()), day.Day())
 	sec = strings.ReplaceAll(sec, "'26.   .   .", dateText)
-	sec = strings.ReplaceAll(sec, "(   요일)", "( "+weekdays[int(day.Weekday())]+"요일)")
+	sec = strings.ReplaceAll(sec, "(   요일)", "("+weekdays[int(day.Weekday())]+"요일)")
 
 	// 부서별 표 채우기 (앞 5개만, 6번째 이후 무시)
 	locs := reTbl6.FindAllStringIndex(sec, -1)

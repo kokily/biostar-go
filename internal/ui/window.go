@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"database/sql"
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,7 +15,9 @@ import (
 	"golang.org/x/sys/windows"
 
 	"biostar-report/internal/attendance"
+	"biostar-report/internal/contract"
 	"biostar-report/internal/dailyform"
+	"biostar-report/internal/roster"
 )
 
 type appWindow struct {
@@ -115,9 +119,9 @@ func Run() error {
 		Title:      "근태 보고서",
 		Font:       d.Font{Family: "Malgun Gothic", PointSize: 10},
 		Background: white,
-		Size:       d.Size{Width: 400, Height: 570},
-		MinSize:    d.Size{Width: 400, Height: 570},
-		MaxSize:    d.Size{Width: 400, Height: 570},
+		Size:       d.Size{Width: 400, Height: 616},
+		MinSize:    d.Size{Width: 400, Height: 616},
+		MaxSize:    d.Size{Width: 400, Height: 616},
 		Layout: d.VBox{
 			Margins: d.Margins{Left: 24, Top: 20, Right: 24, Bottom: 20},
 			Spacing: 6,
@@ -210,6 +214,16 @@ func Run() error {
 				Text:      "일용직 근태 추출",
 				MinSize:   d.Size{Height: 38},
 				OnClicked: w.onExportDaily,
+			},
+			d.PushButton{
+				Text:      "일용직 계약서 출력",
+				MinSize:   d.Size{Height: 38},
+				OnClicked: w.onExportContract,
+			},
+			d.PushButton{
+				Text:      "일용직 명단 관리",
+				MinSize:   d.Size{Height: 38},
+				OnClicked: w.showRoster,
 			},
 			d.PushButton{
 				Text:      "실시간 감시",
@@ -315,6 +329,27 @@ func (w *appWindow) showSettings() {
 	}
 }
 
+// 생년월일 표시용 (19830219 → 1983-02-19, 830219 → 1983-02-19)
+func formatBirth(s string) string {
+	d := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, s)
+	switch len(d) {
+	case 8:
+		return d[0:4] + "-" + d[4:6] + "-" + d[6:8]
+	case 6:
+		c := "19"
+		if d[0:2] < "31" {
+			c = "20"
+		}
+		return c + d[0:2] + "-" + d[2:4] + "-" + d[4:6]
+	}
+	return s
+}
+
 // 부서명에 포함된 키워드로 양식 페이지를 찾음
 func pageOf(dept string) string {
 	for _, p := range []string{"조리", "연회", "주차", "프론트", "폐백"} {
@@ -353,6 +388,13 @@ func (w *appWindow) onExportDaily() {
 		return
 	}
 
+	// 명단에서 생년월일·신규기존 보강 (DB 없으면 이름/시각만)
+	var rdb *sql.DB
+	if db, e := w.connectRoster(); e == nil {
+		rdb = db
+		defer rdb.Close()
+	}
+
 	byPage := map[string][]dailyform.Worker{}
 	mapped := 0
 	for _, r := range rows {
@@ -360,7 +402,22 @@ func (w *appWindow) onExportDaily() {
 		if p == "" {
 			continue
 		}
-		byPage[p] = append(byPage[p], dailyform.Worker{Name: r.Name, In: r.In, Out: r.Out})
+		worker := dailyform.Worker{Name: r.Name, In: r.In, Out: r.Out}
+		if rdb != nil {
+			if id, err := strconv.Atoi(r.UserID); err == nil {
+				if wk, _ := roster.Get(rdb, id); wk != nil {
+					worker.Birth = formatBirth(wk.Birth)
+					if wk.Agreed {
+						worker.Status = "기존"
+					} else {
+						worker.Status = "신규"
+					}
+				} else {
+					worker.Status = "신규" // 명단에 없으면 신규로 표기
+				}
+			}
+		}
+		byPage[p] = append(byPage[p], worker)
 		mapped++
 	}
 	if mapped == 0 {
@@ -379,6 +436,113 @@ func (w *appWindow) onExportDaily() {
 	w.saveLoginID()
 
 	msg := fmt.Sprintf("일용직 출근부를 저장했습니다. (%d명)\n\n한글로 열까요?", mapped)
+	if walk.MsgBox(w.main, "완료", msg, walk.MsgBoxYesNo|walk.MsgBoxIconInformation) == walk.DlgCmdYes {
+		exec.Command("cmd", "/c", "start", "", path).Start()
+	}
+}
+
+// 명단 DB 접속 (없으면 생성 시도)
+func (w *appWindow) connectRoster() (*sql.DB, error) {
+	db, err := roster.Connect(w.idEdit.Text(), w.passEdit.Text())
+	if err != nil {
+		if e2 := roster.EnsureSchema(w.idEdit.Text(), w.passEdit.Text()); e2 != nil {
+			return nil, e2
+		}
+		return roster.Connect(w.idEdit.Text(), w.passEdit.Text())
+	}
+	return db, nil
+}
+
+func (w *appWindow) askContractSavePath(day time.Time) (string, bool) {
+	dialog := walk.FileDialog{
+		Title:    "일용직 계약서 저장",
+		Filter:   "엑셀 파일 (*.xlsx)|*.xlsx",
+		FilePath: fmt.Sprintf("일용직계약서_%04d%02d%02d.xlsx", day.Year(), int(day.Month()), day.Day()),
+	}
+	if folder, err := windows.KnownFolderPath(windows.FOLDERID_Downloads, 0); err == nil {
+		dialog.InitialDirPath = folder
+	}
+	accepted, err := dialog.ShowSave(w.main)
+	if err != nil || !accepted {
+		return "", false
+	}
+	path := dialog.FilePath
+	if !strings.EqualFold(filepath.Ext(path), ".xlsx") {
+		path += ".xlsx"
+	}
+	return path, true
+}
+
+// 선택한 날짜에 출근한 일용직을 찾아, 명단 정보로 계약서를 생성한다.
+func (w *appWindow) onExportContract() {
+	day := w.startEdit.Date() // 하루치: 시작일 기준
+	rows, err := attendance.LoadDaily(w.idEdit.Text(), w.passEdit.Text(), attendance.PickedDay(day))
+	if err != nil {
+		walk.MsgBox(w.main, "오류", err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	if len(rows) == 0 {
+		walk.MsgBox(w.main, "확인", "해당 날짜에 일용직 출근 기록이 없습니다.", walk.MsgBoxIconWarning)
+		return
+	}
+
+	db, err := w.connectRoster()
+	if err != nil {
+		walk.MsgBox(w.main, "오류", "명단 DB 접속 실패:\n"+err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	defer db.Close()
+
+	var workers []roster.Worker
+	var missing []string // 명단에 없는 출근자 (이름 사번)
+	for _, r := range rows {
+		id, err := strconv.Atoi(r.UserID)
+		if err != nil {
+			continue
+		}
+		wk, err := roster.Get(db, id)
+		if err != nil {
+			walk.MsgBox(w.main, "오류", err.Error(), walk.MsgBoxIconError)
+			return
+		}
+		if wk == nil {
+			missing = append(missing, fmt.Sprintf("%s(%d)", r.Name, id))
+			continue
+		}
+		workers = append(workers, *wk)
+	}
+
+	if len(workers) == 0 {
+		msg := "출근자 중 명단에 등록된 사람이 없어 계약서를 만들 수 없습니다."
+		if len(missing) > 0 {
+			msg += "\n\n명단에 없는 출근자:\n" + strings.Join(missing, ", ") +
+				"\n\n[일용직 명단 관리]에서 먼저 등록하세요."
+		}
+		walk.MsgBox(w.main, "확인", msg, walk.MsgBoxIconWarning)
+		return
+	}
+
+	path, ok := w.askContractSavePath(day)
+	if !ok {
+		return
+	}
+	if err := contract.Generate(path, workers); err != nil {
+		walk.MsgBox(w.main, "오류", "계약서 생성 실패:\n"+err.Error(), walk.MsgBoxIconError)
+		return
+	}
+	w.saveLoginID()
+
+	newCnt := 0
+	for _, wk := range workers {
+		if !wk.Agreed {
+			newCnt++
+		}
+	}
+	msg := fmt.Sprintf("계약서를 저장했습니다. (%d명, 신규 %d명 동의서 포함)", len(workers), newCnt)
+	if len(missing) > 0 {
+		msg += fmt.Sprintf("\n\n명단에 없어 제외된 %d명:\n%s", len(missing), strings.Join(missing, ", "))
+	}
+	msg += "\n\n엑셀로 열까요? (열린 뒤 전체 인쇄)"
 	if walk.MsgBox(w.main, "완료", msg, walk.MsgBoxYesNo|walk.MsgBoxIconInformation) == walk.DlgCmdYes {
 		exec.Command("cmd", "/c", "start", "", path).Start()
 	}
